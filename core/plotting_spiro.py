@@ -21,7 +21,7 @@ import plotly.graph_objects as go
 from matplotlib.figure import Figure
 from plotly.subplots import make_subplots
 
-from core.plotting import PALETTE, _base_plotly_layout, _despine, _hex_to_rgba, _mpl_slide_style
+from core.theme import PALETTE, _base_plotly_layout, _despine, _hex_to_rgba, _mpl_slide_style
 from core.spiro_generator import SpiroTestData
 from core.spiro_smoothing import SmoothedSpiroData
 from core.spiro_thresholds import (

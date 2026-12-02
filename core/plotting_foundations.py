@@ -18,7 +18,7 @@ from core.foundations import (
     RepeatedLineFitsResult,
     true_polynomial_curve,
 )
-from core.plotting import PALETTE, _base_plotly_layout, _despine, _hex_to_rgba, _mpl_slide_style
+from core.theme import PALETTE, _base_plotly_layout, _despine, _hex_to_rgba, _mpl_slide_style
 
 
 # ---------------------------------------------------------------------------

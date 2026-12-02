@@ -8,7 +8,7 @@ import matplotlib.pyplot as plt
 import streamlit as st
 from matplotlib.figure import Figure
 
-from core.plotting import figure_to_bytes
+from core.theme import figure_to_bytes
 
 
 def inject_shared_css() -> None:
