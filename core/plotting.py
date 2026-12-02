@@ -25,22 +25,27 @@ from core.lt1 import LT1Estimate, LT1MonteCarloResult
 
 PALETTE: dict[str, str] = {
     "true_curve": "#1F2937",
-    "obs_points": "#1D4ED8",
-    "line1": "#0284C7",
-    "line2": "#DC2626",
-    "lt2": "#7C3AED",
-    "amber": "#D97706",
-    "emerald": "#059669",
+    "obs_points": "#1E3A5F",
+    "navy": "#1E3A5F",
+    "crimson": "#B91C1C",
+    "forest": "#15803D",
+    "gold": "#B45309",
+    "uncertainty": "#94A3B8",
+    "line1": "#B91C1C",
+    "line2": "#15803D",
+    "lt2": "#15803D",
+    "amber": "#B45309",
+    "emerald": "#15803D",
     "slate": "#64748B",
     "light_grid": "#E2E8F0",
     "bg": "#FFFFFF",
 }
 
 LT1_COLORS: dict[str, str] = {
-    "baseline_plus_0.5": "#D97706",
-    "min_plus_0.5": "#059669",
-    "fixed_2.0": "#7C3AED",
-    "first_rise_0.4": "#DC2626",
+    "baseline_plus_0.5": "#B45309",
+    "min_plus_0.5": "#15803D",
+    "fixed_2.0": "#1E3A5F",
+    "first_rise_0.4": "#B91C1C",
 }
 
 
@@ -1161,5 +1166,72 @@ def plot_lt2_monte_carlo_mpl(
         ax.set_ylabel("Probability Density")
         _despine(ax)
         ax.legend(loc="upper right", fontsize=9.2)
+        fig.tight_layout()
+        return fig
+
+
+def plot_protocol_comparison_mpl(
+    data_a: StepTestData,
+    fit_a: PiecewiseFitResult,
+    mc_a: LT2MonteCarloResult,
+    label_a: str,
+    data_b: StepTestData,
+    fit_b: PiecewiseFitResult,
+    mc_b: LT2MonteCarloResult,
+    label_b: str,
+    athlete: AthleteProfile,
+    figsize: tuple[float, float] = (12.2, 5.4),
+) -> Figure:
+    """Two-panel comparison of two step-test protocols (e.g., 1-min/20 W vs. 3-min/30 W)."""
+    with _mpl_slide_style():
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=figsize)
+
+        # Panel A: Both protocols sampled on the same athlete curve
+        p_lo = min(float(np.min(data_a.power_target)), float(np.min(data_b.power_target))) - 10.0
+        p_hi = max(float(np.max(data_a.power_target)), float(np.max(data_b.power_target))) + 10.0
+        p_grid = np.linspace(p_lo, p_hi, 300)
+        ax1.plot(p_grid, athlete.true_lactate(p_grid), color=PALETTE["true_curve"], ls="--", lw=2.2, label="True Smooth Curve")
+        ax1.errorbar(
+            data_a.power_obs, data_a.lac_obs, xerr=data_a.power_sd, yerr=data_a.lac_sd,
+            fmt="o", color=PALETTE["navy"], capsize=2.5, ms=5.5, alpha=0.85,
+            label=f"{label_a} ({len(data_a.power_obs)} pts; LT2 = {fit_a.x_star:.0f} ± {fit_a.ci_half_width:.0f} W)",
+        )
+        ax1.errorbar(
+            data_b.power_obs, data_b.lac_obs, xerr=data_b.power_sd, yerr=data_b.lac_sd,
+            fmt="s", color=PALETTE["crimson"], capsize=2.5, ms=5.5, alpha=0.85,
+            label=f"{label_b} ({len(data_b.power_obs)} pts; LT2 = {fit_b.x_star:.0f} ± {fit_b.ci_half_width:.0f} W)",
+        )
+        ax1.set_xlabel("Power (W)")
+        ax1.set_ylabel("Blood Lactate (mmol/L)")
+        ax1.set_ylim(bottom=0)
+        ax1.set_title("A. Same Athlete Sampled Under Two Protocols", pad=10)
+        ax1.legend(loc="upper left", fontsize=8.8)
+        _despine(ax1)
+
+        # Panel B: Monte Carlo Auto-Cut LT2 distributions
+        if mc_a.n_valid > 0:
+            ax2.hist(
+                mc_a.lt2_powers, bins=28, density=True, color=PALETTE["navy"], alpha=0.45,
+                edgecolor=PALETTE["navy"], lw=0.9,
+                label=f"{label_a}: Mean {mc_a.mean:.0f} W | 95% Width {mc_a.width_95:.0f} W",
+            )
+        if mc_b.n_valid > 0:
+            ax2.hist(
+                mc_b.lt2_powers, bins=28, density=True, color=PALETTE["crimson"], alpha=0.40,
+                edgecolor=PALETTE["crimson"], lw=0.9,
+                label=f"{label_b}: Mean {mc_b.mean:.0f} W | 95% Width {mc_b.width_95:.0f} W",
+            )
+        ax2.set_xlabel("Auto-Cut Estimated LT2 Power (W)")
+        ax2.set_ylabel("Probability Density")
+        ax2.set_title(f"B. Monte Carlo LT2 Spread (n = {mc_a.n_total} re-tests)", pad=10)
+        ax2.legend(loc="upper right", fontsize=8.8)
+        _despine(ax2)
+
+        fig.suptitle(
+            "Protocol Sensitivity: Step Resolution & Sample Count Change Both LT2 Location and Spread",
+            fontsize=13.5,
+            fontweight="bold",
+            y=1.02,
+        )
         fig.tight_layout()
         return fig

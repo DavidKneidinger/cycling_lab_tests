@@ -1,29 +1,33 @@
 # Project Context: Flaws & Uncertainty in Cycling Step Testing
 
 ## Purpose
-This repository builds a modular Python teaching toolkit and figure generator for a professional-level cycling sports science presentation. The goal is to demonstrate—using rigorous statistics and transparent synthetic data—why extracting training-zone thresholds (LT1, LT2, VT1, VT2) from step tests produces unacceptably wide uncertainty, even under idealized conditions.
+This repository builds a cohesive multi-page Python teaching app and standalone slide-figure generator for a professional-level cycling sports science presentation. It demonstrates—using transparent synthetic data and rigorous statistics—why extracting training zones or thresholds (LT1, LT2, VT1, VT2, FATmax) from physiological step tests carries unacceptably wide uncertainty.
+
+## Active Modules & Multi-Page App Structure
+Use Streamlit's modern multi-page navigation (`st.navigation` in `app.py` routing to `views/`) so the whole app feels unified, clean, and consistent:
+1. **Home / Overview (`views/home.py`)** — Concise framing of the core thesis, navigation cards to all 3 modules, and a quick-reference glossary.
+2. **Page 1 — Statistical Foundations (`views/foundations.py`)** — Estimators, sample mean vs. true mean, fitting a straight line to $N$ points, and what a 95% confidence interval actually means (`docs/SPEC_MODULE_0_FOUNDATIONS.md`).
+3. **Page 2 — Lactate Step Tests (`views/lactate.py`)** — Existing Module 1 refactored and visually polished to match the unified app layout (`docs/SPEC_MODULE_1_LACTATE.md`).
+4. **Page 3 — Spiroergometry (`views/spiro.py`)** — Pure step-test gas-exchange simulation (3 gases: $\dot{V}E$, $\dot{V}O_2$, $\dot{V}CO_2$), erratic non-periodic noise, smoothing-window lab, VT1/VT2 detection, and FATmax curve-method comparison (`docs/SPEC_MODULE_2_SPIRO.md`).
 
 ## Strict Scope Guardrails
-- **Work module by module.** Currently, ONLY implement **Module 1: Lactate Step-Test Uncertainty Explorer** (defined in `docs/SPEC_MODULE_1_LACTATE.md`).
-- **Do NOT** implement spiroergometry, VO2max, Critical Power / FTP models, training-zone recommendations, or slide decks yet. Keep the architecture modular (`core/`, `app.py`, `notebooks/`) so future modules (e.g., `core/spiro.py`) can be added cleanly later.
-- **Do NOT** fake or simplify statistical error bars. Every uncertainty band and confidence interval must be mathematically defensible against scrutiny from statisticians and sports scientists.
+- **Do NOT** add VO2max protocols/ramps, Critical Power / FTP models, training-zone recommendations, or slide decks yet. Keep the architecture clean so future modules can plug in easily.
+- **No Jupyter notebooks required.** Generate publication-grade slide figures via clean, runnable Python scripts in `scripts/` that export `.pdf` (vector) and `.png` (300 DPI) into `figures/`.
+- **Single Source of Truth (`core/`):** All simulation, noise, smoothing, regression, error propagation, and plotting logic must live in `core/`. Both `views/` and `scripts/` import exclusively from `core/`.
 
-## Architectural Rules
-1. **Single Source of Truth (`core/`):** All simulation, noise modeling, fitting, error propagation, and Monte Carlo logic must live in pure Python modules under `core/`.
-2. **Dual Interface:** Both the interactive **Streamlit app (`app.py`)** and the **Jupyter Notebook (`notebooks/lactate_figures.ipynb`)** must import directly from `core/`—never duplicate math inside UI or notebook cells.
-3. **Publication-Ready Figures:** All Matplotlib plotting functions in `core/plotting.py` must support clean vector export (`.pdf`, `.svg`) and high-DPI `.png` with legible fonts suitable for presentation slides.
-4. **Reproducibility:** Every random generator and Monte Carlo call must accept an explicit `seed: int | None` (using `np.random.default_rng(seed)`).
+## Visual & UX Cohesion Rules (Apply Across All Pages)
+- Consistent color palette across all modules (e.g., muted navy/slate for data, crimson for Segment 1 / VT1 / LT1, forest green for Segment 2 / VT2 / LT2, dark gold for FATmax, subtle grey for uncertainty bands, dashed black for known "true" curves/values).
+- Consistent progressive tab/stage flow on every analytical page (`Stage 1 → Stage 2 → ...`) with global controls cleanly organized in the sidebar.
+- Every analytical stage includes a one-click **Export Figure (PDF / PNG)** button using Matplotlib from `core/` so live configurations can be saved straight for presentation slides.
+- Clean metric cards, concise coach-friendly explanations (avoid walls of jargon), and responsive Plotly charts for interactive exploration.
 
 ## Statistical & Numerical Invariants (Non-Negotiable)
-1. **Full Covariance Propagation:** Never treat a fitted line's slope and intercept as independent uncertainties. Always propagate the full $2 \times 2$ parameter covariance matrix $\Sigma_k$ when computing confidence bands or line-intersection uncertainty.
-2. **Numerical Conditioning:** Shift the x-axis by a shared reference value $x_0 = \text{mean}(x_{\text{all}})$ before calling `scipy.odr` so both lines share a well-conditioned coordinate system, then shift the intersection back ($x^* = x_0 + u^*$).
-3. **`scipy.odr` Covariance Scaling:** Explicitly verify how `scipy.odr.Output.cov_beta` relates to `res_var` and `sd_beta` in unit tests. Support toggling between:
-   - *Lack-of-fit scaled covariance* ($\Sigma_k = \text{cov\_beta}_k \cdot \max(1.0, \text{res\_var}_k)$) — default, preventing both underestimation of curvature misfit and artificial shrinkage below analyzer noise on lucky draws.
-   - *Pure measurement covariance* ($\Sigma_k = \text{cov\_beta}_k$).
-4. **Honest Small-Sample Intervals:** Support toggling between $1\sigma$ and true $95\%$ confidence intervals using the Student-$t$ distribution ($n_k - 2$ dof for single lines; Welch–Satterthwaite effective dof for the LT2 intersection).
-5. **Graceful Edge-Case Handling:** In Monte Carlo runs, explicitly detect and count degenerate draws (e.g., $m_1 \ge m_2$ or intersection outside the test power range) instead of crashing or silently dropping them.
+1. **Full Covariance Propagation:** Never treat slope and intercept as independent uncertainties. Always propagate the full $2 \times 2$ covariance matrix $\Sigma_k$.
+2. **Honest Small-Sample Intervals:** Always use Student-$t$ critical values ($n-1$ for means, $n-2$ for single lines, Welch–Satterthwaite effective dof for line intersections).
+3. **Reproducibility:** Every stochastic generator and Monte Carlo routine must accept an explicit `seed: int | None` using `np.random.default_rng(seed)`.
+4. **Cloud Compatibility:** Keep `requirements.txt` lean (`numpy`, `scipy<1.19`, `pandas`, `matplotlib`, `plotly`, `streamlit`) so Streamlit Community Cloud deploys cleanly without extra build failures.
 
-## Tech Stack & Verification
-- Python 3.10+, `numpy`, `scipy`, `pandas`, `matplotlib`, `plotly`, `streamlit`, `jupyter`, `pytest`.
-- Always write and run `pytest` unit tests in `tests/` verifying all mathematical formulas before finishing.
-- Verify that `streamlit run app.py` launches cleanly without warnings/errors and that `notebooks/lactate_figures.ipynb` executes end-to-end cleanly.
+## Verification
+- Maintain and expand `tests/` (`pytest`) covering Foundations, Lactate, and Spiroergometry math.
+- Verify `streamlit run app.py` runs cleanly across all pages with zero errors or deprecation warnings.
+- Verify `python scripts/generate_all_figures.py` executes cleanly and outputs all `.pdf` and `.png` figures into `figures/`.

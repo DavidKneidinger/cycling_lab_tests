@@ -1,5 +1,38 @@
-"""Core package for Module 1: Lactate Step-Test Uncertainty Explorer."""
+"""Core statistical, physiological simulation, and visualization package.
 
+Single Source of Truth for:
+- Module 0: Statistical Foundations (`core.foundations`, `core.plotting_foundations`)
+- Module 1: Lactate Step-Test Uncertainty (`core.generator`, `core.lt1`, `core.fitting`, `core.plotting`)
+- Module 2: Spiroergometry Step-Test Uncertainty (`core.spiro_generator`, `core.spiro_smoothing`,
+  `core.spiro_thresholds`, `core.plotting_spiro`)
+"""
+
+from core.fitting import (
+    LineFitResult,
+    LT2MonteCarloResult,
+    PiecewiseFitResult,
+    find_best_split,
+    fit_piecewise_linear,
+    fit_single_line,
+    line_prediction_variance,
+    run_lt2_monte_carlo,
+    sweep_all_splits,
+    welch_satterthwaite_dof,
+)
+from core.foundations import (
+    CONFIDENCE_LEVELS,
+    LinearFitResult,
+    MeanCaterpillarResult,
+    MeanEstimate,
+    RepeatedLineFitsResult,
+    estimate_mean_ci,
+    fit_ols_line,
+    repeat_mean_experiments,
+    simulate_linear_fit,
+    simulate_mean_experiment,
+    simulate_repeated_line_fits,
+    student_t_reference_table,
+)
 from core.generator import (
     ATHLETE_PRESETS,
     NOISE_PRESETS,
@@ -18,20 +51,54 @@ from core.lt1 import (
     run_lt1_monte_carlo,
     true_lt1_references,
 )
-from core.fitting import (
-    LineFitResult,
-    LT2MonteCarloResult,
-    PiecewiseFitResult,
-    find_best_split,
-    fit_piecewise_linear,
-    fit_single_line,
-    line_prediction_variance,
-    run_lt2_monte_carlo,
-    sweep_all_splits,
-    welch_satterthwaite_dof,
+from core.spiro_generator import (
+    SPIRO_NOISE_PRESETS,
+    SpiroAthleteProfile,
+    SpiroNoiseModel,
+    SpiroStepProtocol,
+    SpiroTestData,
+    compute_dead_space_fraction,
+    compute_end_tidal_pressures,
+    simulate_spiro_test,
+)
+from core.spiro_smoothing import (
+    SMOOTHING_METHOD_LABELS,
+    SmoothedSpiroData,
+    SmoothingDiagnostics,
+    apply_spiro_smoothing,
+    smooth_time_series,
+)
+from core.spiro_thresholds import (
+    FATMAX_METHOD_LABELS,
+    FatmaxResult,
+    PiecewiseThresholdResult,
+    SpiroMetricMCStats,
+    SpiroMonteCarloResult,
+    compare_smoothing_windows_on_thresholds,
+    compute_fat_cho,
+    default_vt1_fit_window,
+    default_vt2_fit_window,
+    detect_fatmax_all,
+    detect_vt1_vslope,
+    detect_vt2_ve_vco2,
+    monte_carlo_spiro,
 )
 
 __all__ = [
+    # Module 0: Foundations
+    "CONFIDENCE_LEVELS",
+    "LinearFitResult",
+    "MeanCaterpillarResult",
+    "MeanEstimate",
+    "RepeatedLineFitsResult",
+    "estimate_mean_ci",
+    "fit_ols_line",
+    "repeat_mean_experiments",
+    "simulate_linear_fit",
+    "simulate_mean_experiment",
+    "simulate_repeated_line_fits",
+    "student_t_reference_table",
+    # Module 1: Lactate
     "ATHLETE_PRESETS",
     "NOISE_PRESETS",
     "AthleteProfile",
@@ -56,4 +123,31 @@ __all__ = [
     "run_lt2_monte_carlo",
     "sweep_all_splits",
     "welch_satterthwaite_dof",
+    # Module 2: Spiroergometry
+    "SPIRO_NOISE_PRESETS",
+    "SpiroAthleteProfile",
+    "SpiroNoiseModel",
+    "SpiroStepProtocol",
+    "SpiroTestData",
+    "compute_dead_space_fraction",
+    "compute_end_tidal_pressures",
+    "simulate_spiro_test",
+    "SMOOTHING_METHOD_LABELS",
+    "SmoothedSpiroData",
+    "SmoothingDiagnostics",
+    "apply_spiro_smoothing",
+    "smooth_time_series",
+    "FATMAX_METHOD_LABELS",
+    "FatmaxResult",
+    "PiecewiseThresholdResult",
+    "SpiroMetricMCStats",
+    "SpiroMonteCarloResult",
+    "compare_smoothing_windows_on_thresholds",
+    "compute_fat_cho",
+    "default_vt1_fit_window",
+    "default_vt2_fit_window",
+    "detect_fatmax_all",
+    "detect_vt1_vslope",
+    "detect_vt2_ve_vco2",
+    "monte_carlo_spiro",
 ]
