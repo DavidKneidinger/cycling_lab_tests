@@ -1,0 +1,6 @@
+numpy
+scipy<1.19
+pandas
+matplotlib
+plotly
+streamlit
