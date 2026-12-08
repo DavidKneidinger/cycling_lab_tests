@@ -85,3 +85,28 @@ def render_export_buttons(
             )
         finally:
             plt.close(fig)
+
+
+def render_references_expander(
+    explanation_md: str,
+    citations: list[str],
+    title: str = "Extended Explanation & Literature References",
+) -> None:
+    """Consistent expandable explanation + verified primary literature footer."""
+    with st.expander(title, expanded=False):
+        st.markdown(explanation_md)
+        st.markdown("**Verified Literature References:**")
+        for cite in citations:
+            st.markdown(f"- {cite}")
+
+
+def render_methodological_disclaimer() -> None:
+    """Prominent neutrality disclaimer on piecewise linear fitting vs. alternative threshold methods."""
+    st.warning(
+        "**Methodological Note:** Piecewise two-line regression (LTP2; Hofmann et al., 1997; Binder et al., 2008) "
+        "is used here purely to illustrate how measurement noise, small sample sizes, and protocol design propagate "
+        "into threshold estimates. This does **not** mean coaches should switch to alternative mathematical definitions "
+        "such as **Dmax** (Cheng et al., 1992), **modified Dmax** (Bishop et al., 1998), fixed 4 mmol/L, or log-log "
+        "models—all curve-based threshold methods inherit the same underlying measurement noise, curve-shape sensitivity, "
+        "and stage-duration bias (Faude et al., 2009; Jamnick et al., 2018)."
+    )

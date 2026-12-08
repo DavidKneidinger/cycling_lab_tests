@@ -39,11 +39,19 @@ from core.fitting import (
 )
 from core.foundations import (
     repeat_mean_experiments,
+    simulate_exponential_window_fit,
     simulate_linear_fit,
     simulate_mean_experiment,
     simulate_repeated_line_fits,
 )
 from core.generator import AthleteProfile, NoiseModel, StepProtocol, simulate_step_test
+from core.lactate_physiology import (
+    PhysiologyParams,
+    run_combined_test_mc,
+    simulate_physiological_step_test,
+    simulate_zone_step_responses,
+    sweep_step_durations,
+)
 from core.lt1 import detect_all_lt1, run_lt1_monte_carlo
 from core.spiro_generator import SpiroAthleteProfile, SpiroNoiseModel, SpiroStepProtocol, simulate_spiro_test
 from core.spiro_smoothing import apply_spiro_smoothing
@@ -202,6 +210,10 @@ def test_all_plotting_functions_smoke() -> None:
         fit_small,
         fit_curved,
     )
+    exp_lo = simulate_exponential_window_fit(fit_x_min=1.0, fit_x_max=6.0, seed=42)
+    exp_hi = simulate_exponential_window_fit(fit_x_min=4.0, fit_x_max=9.0, seed=42)
+    _call_plotly("core.plotting_foundations", cpf.plot_exponential_curvature_plotly, exp_hi)
+    _call_mpl("core.plotting_foundations", cpf.plot_exponential_curvature_mpl, exp_lo, exp_hi)
 
     # --- Module 1: Lactate ---
     athlete = AthleteProfile()
@@ -288,11 +300,16 @@ def test_all_plotting_functions_smoke() -> None:
 
     _call_plotly("core.plotting", cp.plot_step_test_plotly, data, athlete, protocol, ghost_runs=ghost_runs)
     _call_mpl("core.plotting", cp.plot_step_test_mpl, data, athlete, protocol, ghost_runs=ghost_runs)
+    _call_plotly("core.plotting", cp.plot_step_test_time_plotly, data, athlete, protocol, ghost_runs=ghost_runs)
+    _call_mpl("core.plotting", cp.plot_step_test_time_mpl, data, athlete, protocol, ghost_runs=ghost_runs)
     _call_plotly("core.plotting", cp.plot_lt1_single_plotly, data, athlete, protocol, lt1_ests)
+    _call_plotly("core.plotting", cp.plot_lt1_time_plotly, data, athlete, protocol, lt1_ests)
     _call_plotly("core.plotting", cp.plot_lt1_mc_plotly, lt1_mc)
     _call_mpl("core.plotting", cp.plot_lt1_combined_mpl, data, athlete, protocol, lt1_ests, lt1_mc)
     _call_plotly("core.plotting", cp.plot_piecewise_fit_plotly, data, fit_95_lof, athlete=athlete)
     _call_mpl("core.plotting", cp.plot_piecewise_fit_mpl, data, fit_95_lof, athlete=athlete)
+    _call_plotly("core.plotting", cp.plot_piecewise_time_plotly, data, fit_95_lof, protocol, athlete=athlete, fan_fits=mc_fixed.sample_fits)
+    _call_mpl("core.plotting", cp.plot_piecewise_time_mpl, data, fit_95_lof, protocol, athlete=athlete, fan_fits=mc_fixed.sample_fits)
     _call_mpl(
         "core.plotting",
         cp.plot_interval_comparison_mpl,
@@ -321,6 +338,24 @@ def test_all_plotting_functions_smoke() -> None:
         "20 W steps",
         athlete,
     )
+
+    # --- Module 1 Part B: Lactate Physiology & Combined MC ---
+    phys = PhysiologyParams()
+    proto_b_time = StepProtocol.from_power_range(110.0, 440.0, 30.0, 180.0)
+    dev_noise = NoiseModel.from_device_spec(0.15, 0.035, 2.0, 5.0)
+    z_traces = simulate_zone_step_responses(phys, duration_s=600.0)
+    sim_phys = simulate_physiological_step_test(proto_b_time, phys, noise=dev_noise, apply_device_noise=False)
+    sweep_phys = sweep_step_durations(proto_b_time, phys, durations_s=(60, 180, 360), noise=dev_noise)
+    comb_mc = run_combined_test_mc(proto_b_time, phys, dev_noise, n_sim=15, seed=42)
+
+    _call_plotly("core.plotting", cp.plot_zone_kinetics_plotly, z_traces)
+    _call_mpl("core.plotting", cp.plot_zone_kinetics_mpl, z_traces)
+    _call_plotly("core.plotting", cp.plot_phys_step_test_plotly, sim_phys)
+    _call_plotly("core.plotting", cp.plot_duration_curves_plotly, sweep_phys.simulations)
+    _call_plotly("core.plotting", cp.plot_step_duration_shift_plotly, sweep_phys, active_duration_s=180.0)
+    _call_mpl("core.plotting", cp.plot_step_duration_shift_mpl, sim_phys, sweep_phys)
+    _call_plotly("core.plotting", cp.plot_combined_test_mc_plotly, comb_mc)
+    _call_mpl("core.plotting", cp.plot_combined_test_mc_mpl, comb_mc)
 
     # --- Module 2: Spiroergometry ---
     sp_athlete = SpiroAthleteProfile()
@@ -425,4 +460,16 @@ def test_streamlit_apptest_standalone_view_pages(view_rel_path: str) -> None:
     at = AppTest.from_file(str(REPO_ROOT / view_rel_path), default_timeout=120)
     at.run()
     assert not at.exception, f"{view_rel_path} raised: {at.exception}"
+    assert len(at.title) > 0
+
+
+def test_streamlit_apptest_lactate_part_b_mode() -> None:
+    """Switch views/lactate.py to Part B and assert all B1–B3 views render with zero exceptions."""
+    at = AppTest.from_file(str(REPO_ROOT / "views/lactate.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, f"views/lactate.py Part A raised: {at.exception}"
+    at.radio(key="lac_track_selector").set_value(
+        "Part B — Physiological Test-Related Uncertainty & Combined Monte Carlo"
+    ).run()
+    assert not at.exception, f"views/lactate.py Part B raised: {at.exception}"
     assert len(at.title) > 0

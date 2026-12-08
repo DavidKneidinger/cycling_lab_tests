@@ -170,6 +170,143 @@ def true_polynomial_curve(
     return val
 
 
+def true_exponential_curve(
+    x: np.ndarray | float,
+    exp_amplitude: float = 0.35,
+    base: float = 0.9,
+    linear_slope: float = 0.08,
+    exp_rate: float = 0.55,
+    exp_center: float = 5.0,
+) -> np.ndarray | float:
+    """Evaluate strongly J-bent LT2-like curve: y(x) = 0.9 + 0.08*x + k*exp(0.55*(x - 5.0))."""
+    xv = np.asarray(x, dtype=float)
+    val = base + linear_slope * xv + exp_amplitude * np.exp(exp_rate * (xv - exp_center))
+    if np.ndim(x) == 0:
+        return float(val)
+    return val
+
+
+@dataclass(frozen=True)
+class ExponentialWindowFitResult:
+    """OLS straight-line fit restricted to a selectable window on a steep exponential curve."""
+
+    x_all: np.ndarray
+    y_all: np.ndarray
+    y_true_all: np.ndarray
+    included_mask: np.ndarray
+    fit: LinearFitResult
+    fit_x_min: float
+    fit_x_max: float
+    x_domain_min: float
+    x_domain_max: float
+    exp_amplitude: float
+    base: float
+    linear_slope: float
+    exp_rate: float
+    exp_center: float
+    sigma_true: float
+    residuals_included: np.ndarray
+    lack_of_fit_included: np.ndarray
+    seed: int | None = None
+
+    def true_curve(self, x_grid: np.ndarray | float) -> np.ndarray | float:
+        return true_exponential_curve(
+            x_grid,
+            exp_amplitude=self.exp_amplitude,
+            base=self.base,
+            linear_slope=self.linear_slope,
+            exp_rate=self.exp_rate,
+            exp_center=self.exp_center,
+        )
+
+
+def simulate_exponential_window_fit(
+    n_total: int = 11,
+    exp_amplitude: float = 0.35,
+    sigma: float = 0.25,
+    x_min: float = 0.0,
+    x_max: float = 10.0,
+    fit_x_min: float = 3.0,
+    fit_x_max: float = 8.0,
+    conf_level: float = 0.95,
+    base: float = 0.9,
+    linear_slope: float = 0.08,
+    exp_rate: float = 0.55,
+    exp_center: float = 5.0,
+    seed: int | None = None,
+    rng: np.random.Generator | None = None,
+) -> ExponentialWindowFitResult:
+    """Sample n_total points along the steep LT2-like exponential curve and fit OLS in [fit_x_min, fit_x_max]."""
+    if n_total < 3:
+        raise ValueError("n_total must be >= 3.")
+    if sigma < 0.0:
+        raise ValueError("sigma must be non-negative.")
+    if exp_amplitude < 0.0:
+        raise ValueError("exp_amplitude must be non-negative.")
+    if x_max <= x_min:
+        raise ValueError("x_max must exceed x_min.")
+
+    generator = rng if rng is not None else np.random.default_rng(seed)
+    x_all = np.linspace(x_min, x_max, n_total, dtype=float)
+    y_true_all = np.asarray(
+        true_exponential_curve(
+            x_all,
+            exp_amplitude=exp_amplitude,
+            base=base,
+            linear_slope=linear_slope,
+            exp_rate=exp_rate,
+            exp_center=exp_center,
+        ),
+        dtype=float,
+    )
+    y_all = y_true_all + (generator.normal(0.0, sigma, size=n_total) if sigma > 0.0 else 0.0)
+
+    included_mask = (x_all >= fit_x_min - 1e-9) & (x_all <= fit_x_max + 1e-9)
+    if int(np.sum(included_mask)) < 3:
+        raise ValueError(
+            f"Fit window [{fit_x_min}, {fit_x_max}] contains fewer than 3 points ({int(np.sum(included_mask))})."
+        )
+
+    x_inc = x_all[included_mask]
+    y_inc = y_all[included_mask]
+    y_true_inc = y_true_all[included_mask]
+
+    fit = fit_ols_line(
+        x=x_inc,
+        y=y_inc,
+        conf_level=conf_level,
+        m_true=linear_slope,
+        b_true=base,
+        curvature=0.0,
+        sigma_true=sigma,
+        seed=seed,
+    )
+    y_hat_inc = np.asarray(fit.predict(x_inc), dtype=float)
+    residuals_inc = y_inc - y_hat_inc
+    lack_of_fit_inc = y_hat_inc - y_true_inc
+
+    return ExponentialWindowFitResult(
+        x_all=x_all,
+        y_all=y_all,
+        y_true_all=y_true_all,
+        included_mask=included_mask,
+        fit=fit,
+        fit_x_min=float(fit_x_min),
+        fit_x_max=float(fit_x_max),
+        x_domain_min=float(x_min),
+        x_domain_max=float(x_max),
+        exp_amplitude=float(exp_amplitude),
+        base=float(base),
+        linear_slope=float(linear_slope),
+        exp_rate=float(exp_rate),
+        exp_center=float(exp_center),
+        sigma_true=float(sigma),
+        residuals_included=residuals_inc,
+        lack_of_fit_included=lack_of_fit_inc,
+        seed=seed,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tab 1: The Mean as an Estimator
 # ---------------------------------------------------------------------------

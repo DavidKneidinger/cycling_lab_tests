@@ -33,9 +33,9 @@ with c1:
         <div class="module-card" style="border-left-color: #1E3A5F;">
         <h4>Page 1 — Statistical Foundations</h4>
         <p style="font-size:0.92rem; color:#334155;">
-        Build intuition before touching physiology: why a sample mean or fitted line is an
-        <b>estimator</b>, what a <b>95% confidence interval</b> really means, and why fitting a
-        line to only 3–5 points explodes uncertainty.
+        Start with visual <b>linear regression & slope uncertainty</b> on small samples (N = 3–4),
+        explore the <b>sample mean & 95% CI caterpillar</b>, and see how a <b>steep LT2-like
+        exponential curve</b> creates bias and extrapolation flare.
         </p>
         </div>
         """,
@@ -49,9 +49,8 @@ with c2:
         <div class="module-card" style="border-left-color: #B91C1C;">
         <h4>Page 2 — Lactate Step Tests</h4>
         <p style="font-size:0.92rem; color:#334155;">
-        Simulate a smooth convex lactate curve (with initial dip) and dual-axis noise. Audit
-        <b>LT1 definition wars</b>, full-covariance <b>ODR/WLS piecewise LT2</b>, cut-point
-        sensitivity, and Monte Carlo repeatability.
+        Strictly separates <b>Part A (Pure Device & Statistical Uncertainty</b> on Time + Power)
+        from <b>Part B (Domain Kinetics, Established Efflux Lag & Combined Test-Related Monte Carlo)</b>.
         </p>
         </div>
         """,

@@ -15,13 +15,17 @@ from core.foundations import (
     estimate_mean_ci,
     fit_ols_line,
     repeat_mean_experiments,
+    simulate_exponential_window_fit,
     simulate_linear_fit,
     simulate_mean_experiment,
     simulate_repeated_line_fits,
     student_t_reference_table,
+    true_exponential_curve,
 )
 from core.plotting import save_figure
 from core.plotting_foundations import (
+    plot_exponential_curvature_mpl,
+    plot_exponential_curvature_plotly,
     plot_extrapolation_curvature_mpl,
     plot_linear_fit_mpl,
     plot_linear_fit_plotly,
@@ -135,3 +139,31 @@ def test_foundations_plotting_and_export_smoke(tmp_path: Path) -> None:
 
     fig_ec = plot_extrapolation_curvature_mpl(fit4, fit_curv)
     plt.close(fig_ec)
+
+    exp_lo = simulate_exponential_window_fit(fit_x_min=1.0, fit_x_max=6.0, seed=42)
+    exp_hi = simulate_exponential_window_fit(fit_x_min=4.0, fit_x_max=9.0, seed=42)
+    assert plot_exponential_curvature_plotly(exp_hi, show_residuals=True) is not None
+    assert plot_exponential_curvature_plotly(exp_hi, show_residuals=False) is not None
+    fig_exp = plot_exponential_curvature_mpl(exp_lo, exp_hi)
+    plt.close(fig_exp)
+
+
+def test_steep_exponential_curve_and_window_bias() -> None:
+    y0 = true_exponential_curve(0.0, exp_amplitude=0.35)
+    y5 = true_exponential_curve(5.0, exp_amplitude=0.35)
+    y10 = true_exponential_curve(10.0, exp_amplitude=0.35)
+    assert 0.85 < y0 < 1.05
+    assert y5 == pytest.approx(0.9 + 0.4 + 0.35, rel=1e-9)
+    assert y10 > 6.5  # Strongly J-bent LT2-like rise
+
+    res_early = simulate_exponential_window_fit(
+        n_total=11, exp_amplitude=0.45, sigma=0.10, fit_x_min=0.0, fit_x_max=5.0, seed=7
+    )
+    res_late = simulate_exponential_window_fit(
+        n_total=11, exp_amplitude=0.45, sigma=0.10, fit_x_min=5.0, fit_x_max=10.0, seed=7
+    )
+    assert res_early.fit.n == 6
+    assert res_late.fit.n == 6
+    assert res_late.fit.slope > res_early.fit.slope * 3.0
+    # Steep curvature creates large lack-of-fit inflating s_e well above true sigma
+    assert res_late.fit.s_e > res_late.sigma_true * 2.0

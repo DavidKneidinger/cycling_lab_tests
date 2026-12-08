@@ -167,6 +167,19 @@ class PiecewiseFitResult:
     method: FitMethod
     cov_mode: CovMode
     interval_mode: IntervalMode
+    line1_end_idx: int | None = None
+    line2_start_idx: int | None = None
+    line2_end_idx: int | None = None
+
+    @property
+    def seg1_slice(self) -> slice:
+        end = self.line1_end_idx if self.line1_end_idx is not None else self.split_idx
+        return slice(self.start_idx, end)
+
+    @property
+    def seg2_slice(self) -> slice:
+        start = self.line2_start_idx if self.line2_start_idx is not None else self.split_idx
+        return slice(start, self.line2_end_idx)
 
 
 @dataclass(frozen=True)
@@ -199,6 +212,7 @@ class LT2MonteCarloResult:
     iqr: float
     median_analytical_ci_width: float
     split_counts: dict[int, int]
+    sample_fits: tuple[PiecewiseFitResult, ...] = ()
 
 
 def _wls_initial_guess(u: np.ndarray, y: np.ndarray, sy: np.ndarray) -> tuple[np.ndarray, np.ndarray, float, float]:
@@ -324,56 +338,56 @@ def fit_single_line(
     )
 
 
-def fit_piecewise_linear(
+def fit_piecewise_ranges(
     x: np.ndarray,
     y: np.ndarray,
     sx: np.ndarray,
     sy: np.ndarray,
-    split_idx: int,
-    start_idx: int = 0,
+    line1_range: tuple[int, int],
+    line2_range: tuple[int, int],
     method: FitMethod = "odr",
     cov_mode: CovMode = "lack_of_fit",
     interval_mode: IntervalMode = "95ci",
     min_points: int = 3,
 ) -> PiecewiseFitResult:
-    """Fit two disjoint linear segments and propagate full covariance to LT2 intersection.
+    """Fit two arbitrary index windows [l1_start:l1_end] and [l2_start:l2_end] with full covariance propagation.
 
-    Line 1 uses indices [start_idx : split_idx].
-    Line 2 uses indices [split_idx : n].
-    Both lines share x0 = mean(x[start_idx:]).
+    Both ranges are Python half-open index intervals `[start, end)` (so `end - start` points).
     """
     x_arr = np.asarray(x, dtype=float)
     y_arr = np.asarray(y, dtype=float)
     sx_arr = np.asarray(sx, dtype=float)
     sy_arr = np.asarray(sy, dtype=float)
-
     n = len(x_arr)
-    if start_idx < 0 or split_idx - start_idx < min_points or n - split_idx < min_points:
-        raise ValueError(
-            f"Invalid split_idx={split_idx} with start_idx={start_idx}, n={n}, min_points={min_points}."
-        )
 
-    # Sort all stages by x if necessary (preserves segment assignment cleanly on ordered tests)
-    x_active = x_arr[start_idx:]
-    x0 = float(np.mean(x_active))
+    l1_start, l1_end = int(line1_range[0]), int(line1_range[1])
+    l2_start, l2_end = int(line2_range[0]), int(line2_range[1])
+
+    if l1_start < 0 or l1_end > n or (l1_end - l1_start) < min_points:
+        raise ValueError(f"Invalid line1_range={line1_range} for n={n}, min_points={min_points}.")
+    if l2_start < 0 or l2_end > n or (l2_end - l2_start) < min_points:
+        raise ValueError(f"Invalid line2_range={line2_range} for n={n}, min_points={min_points}.")
+
+    used_idx = np.unique(np.concatenate([np.arange(l1_start, l1_end), np.arange(l2_start, l2_end)]))
+    x0 = float(np.mean(x_arr[used_idx]))
     x_min = float(np.min(x_arr))
     x_max = float(np.max(x_arr))
 
     line1 = fit_single_line(
-        x_arr[start_idx:split_idx],
-        y_arr[start_idx:split_idx],
-        sx_arr[start_idx:split_idx],
-        sy_arr[start_idx:split_idx],
+        x_arr[l1_start:l1_end],
+        y_arr[l1_start:l1_end],
+        sx_arr[l1_start:l1_end],
+        sy_arr[l1_start:l1_end],
         x0=x0,
         method=method,
         cov_mode=cov_mode,
         interval_mode=interval_mode,
     )
     line2 = fit_single_line(
-        x_arr[split_idx:],
-        y_arr[split_idx:],
-        sx_arr[split_idx:],
-        sy_arr[split_idx:],
+        x_arr[l2_start:l2_end],
+        y_arr[l2_start:l2_end],
+        sx_arr[l2_start:l2_end],
+        sy_arr[l2_start:l2_end],
         x0=x0,
         method=method,
         cov_mode=cov_mode,
@@ -385,8 +399,8 @@ def fit_piecewise_linear(
 
     if not np.isfinite(dm) or dm <= 1e-12:
         return PiecewiseFitResult(
-            split_idx=split_idx,
-            start_idx=start_idx,
+            split_idx=l2_start,
+            start_idx=l1_start,
             x0=x0,
             line1=line1,
             line2=line2,
@@ -409,25 +423,21 @@ def fit_piecewise_linear(
             method=method,
             cov_mode=cov_mode,
             interval_mode=interval_mode,
+            line1_end_idx=l1_end,
+            line2_start_idx=l2_start,
+            line2_end_idx=l2_end,
         )
 
     u_star = float((line1.intercept_shifted - line2.intercept_shifted) / dm)
     x_star = float(x0 + u_star)
     y_star = float(line1.slope * u_star + line1.intercept_shifted)
 
-    # Full Delta-Method propagation using exact analytical gradients:
-    #   du*/d(m1, b1) = +1/(m2 - m1) * [u*, 1]^T
-    #   du*/d(m2, b2) = -1/(m2 - m1) * [u*, 1]^T
-    # Therefore V_k = J_k^T Sigma_k J_k = Var(y_hat_k(u*)) / (m2 - m1)^2.
     var_y1_at_u = float(line_prediction_variance(u_star, line1.cov_scaled))
     var_y2_at_u = float(line_prediction_variance(u_star, line2.cov_scaled))
     v1 = var_y1_at_u / (dm ** 2)
     v2 = var_y2_at_u / (dm ** 2)
     se_x_star = float(np.sqrt(max(0.0, v1 + v2)))
 
-    # Intersection lactate SE via exact gradients:
-    #   dy*/d(m1, b1) = +m2/(m2 - m1) * [u*, 1]^T
-    #   dy*/d(m2, b2) = -m1/(m2 - m1) * [u*, 1]^T
     vy1 = ((line2.slope / dm) ** 2) * var_y1_at_u
     vy2 = ((line1.slope / dm) ** 2) * var_y2_at_u
     se_y_star = float(np.sqrt(max(0.0, vy1 + vy2)))
@@ -447,8 +457,8 @@ def fit_piecewise_linear(
         valid = True
 
     return PiecewiseFitResult(
-        split_idx=split_idx,
-        start_idx=start_idx,
+        split_idx=l2_start,
+        start_idx=l1_start,
         x0=x0,
         line1=line1,
         line2=line2,
@@ -471,6 +481,46 @@ def fit_piecewise_linear(
         method=method,
         cov_mode=cov_mode,
         interval_mode=interval_mode,
+        line1_end_idx=l1_end,
+        line2_start_idx=l2_start,
+        line2_end_idx=l2_end,
+    )
+
+
+def fit_piecewise_linear(
+    x: np.ndarray,
+    y: np.ndarray,
+    sx: np.ndarray,
+    sy: np.ndarray,
+    split_idx: int,
+    start_idx: int = 0,
+    method: FitMethod = "odr",
+    cov_mode: CovMode = "lack_of_fit",
+    interval_mode: IntervalMode = "95ci",
+    min_points: int = 3,
+) -> PiecewiseFitResult:
+    """Fit two disjoint linear segments and propagate full covariance to LT2 intersection.
+
+    Line 1 uses indices [start_idx : split_idx].
+    Line 2 uses indices [split_idx : n].
+    Both lines share x0 = mean(x[start_idx:]).
+    """
+    n = len(np.asarray(x))
+    if start_idx < 0 or split_idx - start_idx < min_points or n - split_idx < min_points:
+        raise ValueError(
+            f"Invalid split_idx={split_idx} with start_idx={start_idx}, n={n}, min_points={min_points}."
+        )
+    return fit_piecewise_ranges(
+        x=x,
+        y=y,
+        sx=sx,
+        sy=sy,
+        line1_range=(start_idx, split_idx),
+        line2_range=(split_idx, n),
+        method=method,
+        cov_mode=cov_mode,
+        interval_mode=interval_mode,
+        min_points=min_points,
     )
 
 
@@ -561,6 +611,9 @@ def run_lt2_monte_carlo(
     interval_mode: IntervalMode = "95ci",
     min_points: int = 3,
     oracle_sd: bool = False,
+    line1_range: tuple[int, int] | None = None,
+    line2_range: tuple[int, int] | None = None,
+    max_stored_fits: int = 40,
 ) -> LT2MonteCarloResult:
     """Run Monte Carlo simulation for piecewise linear LT2 uncertainty.
 
@@ -571,8 +624,8 @@ def run_lt2_monte_carlo(
     if n_sim < 1:
         raise ValueError("n_sim must be >= 1.")
 
-    # If fixed split_idx is not supplied, pick the noiseless auto-cut split
-    if split_mode == "fixed" and split_idx is None:
+    # If fixed split_idx is not supplied and custom ranges are not supplied, pick noiseless auto-cut split
+    if split_mode == "fixed" and split_idx is None and (line1_range is None or line2_range is None):
         p_true = protocol.powers
         l_true = np.asarray(athlete.true_lactate(p_true), dtype=float)
         sx_true = np.asarray(noise.power_sd(p_true), dtype=float)
@@ -598,6 +651,7 @@ def run_lt2_monte_carlo(
     analytical_ci_lows: list[float] = []
     analytical_ci_highs: list[float] = []
     chosen_splits: list[int] = []
+    sample_fits: list[PiecewiseFitResult] = []
 
     n_deg_slope = 0
     n_deg_range = 0
@@ -607,19 +661,33 @@ def run_lt2_monte_carlo(
         sim = simulate_step_test(athlete, protocol, noise, oracle_sd=oracle_sd, rng=rng)
         try:
             if split_mode == "fixed":
-                assert split_idx is not None
-                res = fit_piecewise_linear(
-                    sim.power_obs,
-                    sim.lac_obs,
-                    sim.power_sd,
-                    sim.lac_sd,
-                    split_idx=split_idx,
-                    start_idx=start_idx,
-                    method=method,
-                    cov_mode=cov_mode,
-                    interval_mode=interval_mode,
-                    min_points=min_points,
-                )
+                if line1_range is not None and line2_range is not None:
+                    res = fit_piecewise_ranges(
+                        sim.power_obs,
+                        sim.lac_obs,
+                        sim.power_sd,
+                        sim.lac_sd,
+                        line1_range=line1_range,
+                        line2_range=line2_range,
+                        method=method,
+                        cov_mode=cov_mode,
+                        interval_mode=interval_mode,
+                        min_points=min_points,
+                    )
+                else:
+                    assert split_idx is not None
+                    res = fit_piecewise_linear(
+                        sim.power_obs,
+                        sim.lac_obs,
+                        sim.power_sd,
+                        sim.lac_sd,
+                        split_idx=split_idx,
+                        start_idx=start_idx,
+                        method=method,
+                        cov_mode=cov_mode,
+                        interval_mode=interval_mode,
+                        min_points=min_points,
+                    )
             elif split_mode == "auto":
                 res = find_best_split(
                     sim.power_obs,
@@ -645,6 +713,8 @@ def run_lt2_monte_carlo(
             analytical_ci_lows.append(res.ci_low)
             analytical_ci_highs.append(res.ci_high)
             chosen_splits.append(res.split_idx)
+            if len(sample_fits) < max_stored_fits:
+                sample_fits.append(res)
         elif res.status == "degenerate_slope":
             n_deg_slope += 1
         elif res.status == "degenerate_out_of_range":
@@ -704,4 +774,5 @@ def run_lt2_monte_carlo(
         iqr=iqr,
         median_analytical_ci_width=median_analytical_ci_width,
         split_counts=split_counts,
+        sample_fits=tuple(sample_fits),
     )

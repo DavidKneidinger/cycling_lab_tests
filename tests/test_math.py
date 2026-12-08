@@ -28,6 +28,7 @@ with warnings.catch_warnings():
 from core.fitting import (
     find_best_split,
     fit_piecewise_linear,
+    fit_piecewise_ranges,
     fit_single_line,
     line_prediction_variance,
     run_lt2_monte_carlo,
@@ -498,3 +499,39 @@ def test_matplotlib_figures_and_vector_export(tmp_path: Path) -> None:
     mc_auto = run_lt2_monte_carlo(athlete, protocol, noise, n_sim=40, seed=42, split_mode="auto")
     fig5 = plot_lt2_monte_carlo_mpl(mc_fix, mc_auto, single_fit=best)
     plt.close(fig5)
+
+
+def test_time_protocol_device_spec_and_custom_ranges() -> None:
+    proto = StepProtocol.from_power_range(110.0, 440.0, 30.0, 180.0)
+    assert proto.n_steps == 12
+    assert proto.step_duration_s == pytest.approx(180.0)
+    assert proto.total_duration_min == pytest.approx(36.0)
+    # Exact affine round-trip between Power and Time
+    t_mapped = proto.power_to_time_s(proto.powers)
+    assert np.allclose(t_mapped, proto.stage_end_times_s)
+    assert np.allclose(proto.time_s_to_power(t_mapped), proto.powers)
+
+    t_stair, p_stair = proto.staircase_trace()
+    assert len(t_stair) == 2 * proto.n_steps
+    assert p_stair[0] == 110.0 and p_stair[-1] == 440.0
+
+    # Physical device error spec (Bonaventura meter + Lode/Cyclus2 ergometer + timing jitter)
+    dev_noise = NoiseModel.from_device_spec(
+        lac_abs_sd=0.15, lac_rel_cv=0.035, ergometer_error_pct=2.0, time_sd_s=5.0
+    )
+    assert dev_noise.power_sd(80.0) == pytest.approx(2.0)   # ±2 W below 100 W
+    assert dev_noise.power_sd(100.0) == pytest.approx(2.0)
+    assert dev_noise.power_sd(300.0) == pytest.approx(6.0)  # ±2% above 100 W
+    assert dev_noise.lactate_sd(4.0) == pytest.approx(np.hypot(0.15, 0.14))
+
+    athlete = ATHLETE_PRESETS["Competitive Cyclist (MLSS ~320 W)"]
+    data = simulate_step_test(athlete, proto, dev_noise, seed=42)
+    assert data.time_obs_s is not None and data.power_actual is not None
+
+    # fit_piecewise_ranges matches fit_piecewise_linear identically for contiguous split
+    f_lin = fit_piecewise_linear(data.power_obs, data.lac_obs, data.power_sd, data.lac_sd, split_idx=7)
+    f_rng = fit_piecewise_ranges(
+        data.power_obs, data.lac_obs, data.power_sd, data.lac_sd, line1_range=(0, 7), line2_range=(7, 12)
+    )
+    assert f_rng.x_star == pytest.approx(f_lin.x_star, rel=1e-12)
+    assert f_rng.se_x_star == pytest.approx(f_lin.se_x_star, rel=1e-12)

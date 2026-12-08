@@ -10,8 +10,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import plotly.graph_objects as go
 from matplotlib.figure import Figure
+from plotly.subplots import make_subplots
 
 from core.foundations import (
+    ExponentialWindowFitResult,
     LinearFitResult,
     MeanCaterpillarResult,
     MeanEstimate,
@@ -596,6 +598,281 @@ def plot_extrapolation_curvature_mpl(
         fig.suptitle(
             "Why Linear Fits Fail on Step Tests: Extrapolation Flare & Model Misspecification",
             fontsize=14,
+            fontweight="bold",
+            y=1.02,
+        )
+        fig.tight_layout()
+        return fig
+
+
+def plot_exponential_curvature_plotly(
+    res: ExponentialWindowFitResult,
+    extrap_span: float = 2.0,
+    show_true: bool = True,
+    show_residuals: bool = True,
+    title: str | None = None,
+) -> go.Figure:
+    """Interactive Plotly view of linear fit & extrapolation flare on a strongly J-bent exponential curve."""
+    fit = res.fit
+    cl_pct = int(round(fit.conf_level * 100))
+    inc_x = res.x_all[res.included_mask]
+    inc_y = res.y_all[res.included_mask]
+    exc_x = res.x_all[~res.included_mask]
+    exc_y = res.y_all[~res.included_mask]
+
+    fit_lo = float(np.min(inc_x))
+    fit_hi = float(np.max(inc_x))
+    x_line_lo = max(res.x_domain_min, fit_lo - 0.5 * extrap_span)
+    x_line_hi = min(res.x_domain_max + extrap_span, fit_hi + extrap_span)
+    x_grid_line = np.linspace(x_line_lo, x_line_hi, 250)
+    y_hat, y_lo, y_hi = fit.confidence_band(x_grid_line)
+
+    x_grid_true = np.linspace(res.x_domain_min, max(res.x_domain_max, x_line_hi), 300)
+    y_true_grid = np.asarray(res.true_curve(x_grid_true), dtype=float)
+
+    if title is None:
+        title = (
+            f"Steep Exponential Curvature (k = {res.exp_amplitude:.2f}) & Extrapolation Flare "
+            f"(Fit Window [{fit_lo:.1f}, {fit_hi:.1f}], N_fit = {fit.n})"
+        )
+
+    if show_residuals:
+        fig = make_subplots(
+            rows=2,
+            cols=1,
+            shared_xaxes=True,
+            vertical_spacing=0.10,
+            row_heights=[0.70, 0.30],
+            subplot_titles=("Linear Fit vs. True Steep Exponential Curve", "Residual Lack-of-Fit (Observed y − Linear Fit ŷ)"),
+        )
+    else:
+        fig = go.Figure()
+
+    def _add_trace(trace, row: int = 1) -> None:
+        if show_residuals:
+            fig.add_trace(trace, row=row, col=1)
+        else:
+            fig.add_trace(trace)
+
+    # Highlight fit window & extrapolation regions
+    vrect_kwargs = {"row": 1, "col": 1} if show_residuals else {}
+    fig.add_vrect(
+        x0=fit_lo,
+        x1=fit_hi,
+        fillcolor=_hex_to_rgba(PALETTE["navy"], 0.06),
+        line_width=0,
+        annotation_text="Selected Fit Window",
+        annotation_position="top left",
+        **vrect_kwargs,
+    )
+    if x_line_hi > fit_hi + 1e-6:
+        fig.add_vrect(
+            x0=fit_hi,
+            x1=x_line_hi,
+            fillcolor=_hex_to_rgba(PALETTE["gold"], 0.11),
+            line_width=0,
+            annotation_text="Extrapolation",
+            annotation_position="top right",
+            **vrect_kwargs,
+        )
+    if x_line_lo < fit_lo - 1e-6:
+        fig.add_vrect(
+            x0=x_line_lo,
+            x1=fit_lo,
+            fillcolor=_hex_to_rgba(PALETTE["gold"], 0.08),
+            line_width=0,
+            **vrect_kwargs,
+        )
+
+    # Confidence band
+    _add_trace(
+        go.Scatter(
+            x=np.concatenate([x_grid_line, x_grid_line[::-1]]),
+            y=np.concatenate([y_hi, y_lo[::-1]]),
+            fill="toself",
+            fillcolor=_hex_to_rgba(PALETTE["uncertainty"], 0.34),
+            line={"color": "rgba(0,0,0,0)"},
+            name=f"{cl_pct}% Confidence Band (t = {fit.t_crit:.2f})",
+            hoverinfo="skip",
+        ),
+        row=1,
+    )
+
+    # OLS fit line
+    _add_trace(
+        go.Scatter(
+            x=x_grid_line,
+            y=y_hat,
+            mode="lines",
+            line={"color": PALETTE["crimson"], "width": 3.0},
+            name=f"OLS Line on Window (m = {fit.slope:.2f})",
+            hovertemplate="x = %{x:.2f}<br>Linear Fit ŷ = %{y:.2f}<extra></extra>",
+        ),
+        row=1,
+    )
+
+    # True steep exponential curve
+    if show_true:
+        _add_trace(
+            go.Scatter(
+                x=x_grid_true,
+                y=y_true_grid,
+                mode="lines",
+                line={"color": PALETTE["true_curve"], "width": 2.6, "dash": "dash"},
+                name=f"True Curve: 0.9 + 0.08x + {res.exp_amplitude:.2f}·exp(0.55(x−5))",
+                hovertemplate="x = %{x:.2f}<br>True y = %{y:.2f}<extra></extra>",
+            ),
+            row=1,
+        )
+
+    # Excluded points
+    if len(exc_x) > 0:
+        _add_trace(
+            go.Scatter(
+                x=exc_x,
+                y=exc_y,
+                mode="markers",
+                marker={
+                    "color": "#FFFFFF",
+                    "size": 9,
+                    "symbol": "circle",
+                    "line": {"color": PALETTE["slate"], "width": 2.0},
+                },
+                name=f"Excluded Points ({len(exc_x)})",
+                hovertemplate="Excluded x = %{x:.2f}<br>y = %{y:.2f}<extra></extra>",
+            ),
+            row=1,
+        )
+
+    # Included points
+    _add_trace(
+        go.Scatter(
+            x=inc_x,
+            y=inc_y,
+            mode="markers",
+            marker={
+                "color": PALETTE["navy"],
+                "size": 10.5,
+                "line": {"color": "#FFFFFF", "width": 1.6},
+            },
+            name=f"Included Fit Points (N = {fit.n})",
+            hovertemplate="Included x = %{x:.2f}<br>y = %{y:.2f}<extra></extra>",
+        ),
+        row=1,
+    )
+
+    if show_residuals:
+        fig.add_hline(y=0.0, line={"color": PALETTE["true_curve"], "width": 1.4, "dash": "dash"}, row=2, col=1)
+        # Stem lines + markers for residual lack-of-fit
+        stem_x, stem_y = [], []
+        for xi, ri in zip(inc_x, res.residuals_included):
+            stem_x.extend([xi, xi, None])
+            stem_y.extend([0.0, ri, None])
+        _add_trace(
+            go.Scatter(
+                x=stem_x,
+                y=stem_y,
+                mode="lines",
+                line={"color": PALETTE["crimson"], "width": 2.0},
+                showlegend=False,
+                hoverinfo="skip",
+            ),
+            row=2,
+        )
+        _add_trace(
+            go.Scatter(
+                x=inc_x,
+                y=res.residuals_included,
+                mode="markers",
+                marker={"color": PALETTE["crimson"], "size": 9},
+                name="Residuals (U-Shape = Curvature Bias)",
+                hovertemplate="x = %{x:.2f}<br>Residual (y − ŷ) = %{y:+.2f}<extra></extra>",
+            ),
+            row=2,
+        )
+        fig.update_layout(
+            title={"text": title, "x": 0.02, "font": {"size": 16.5}},
+            template="plotly_white",
+            height=600,
+            margin={"l": 65, "r": 30, "t": 75, "b": 55},
+            legend={"orientation": "h", "yanchor": "bottom", "y": 1.03, "xanchor": "right", "x": 1.0},
+            hovermode="closest",
+            font={"family": "Inter, DejaVu Sans, Arial, sans-serif", "size": 12.5},
+        )
+        fig.update_yaxes(title_text="y (LT2-like Response)", gridcolor=PALETTE["light_grid"], row=1, col=1)
+        fig.update_yaxes(title_text="Residual (y − ŷ)", gridcolor=PALETTE["light_grid"], row=2, col=1)
+        fig.update_xaxes(title_text="x (Intensity / Stage Index)", gridcolor=PALETTE["light_grid"], row=2, col=1)
+        fig.update_xaxes(gridcolor=PALETTE["light_grid"], row=1, col=1)
+    else:
+        _base_plotly_layout(fig, title, "x (Intensity / Stage Index)", "y (LT2-like Response)", height=480)
+
+    return fig
+
+
+def plot_exponential_curvature_mpl(
+    res_low_window: ExponentialWindowFitResult,
+    res_high_window: ExponentialWindowFitResult,
+    extrap_span: float = 2.0,
+    figsize: tuple[float, float] = (12.6, 5.4),
+) -> Figure:
+    """Two-panel slide figure showing steep LT2-like exponential curvature, window bias & extrapolation flare."""
+    with _mpl_slide_style():
+        fig, axes = plt.subplots(1, 2, figsize=figsize, sharey=True)
+        panels = [
+            (axes[0], res_low_window, "A. Early/Mid Window + Extrapolation Flare"),
+            (axes[1], res_high_window, "B. Shifted Window on Steep Exponential Bend"),
+        ]
+        for idx, (ax, res, panel_title) in enumerate(panels):
+            fit = res.fit
+            inc_x = res.x_all[res.included_mask]
+            inc_y = res.y_all[res.included_mask]
+            exc_x = res.x_all[~res.included_mask]
+            exc_y = res.y_all[~res.included_mask]
+            fit_lo = float(np.min(inc_x))
+            fit_hi = float(np.max(inc_x))
+            x_line_lo = max(res.x_domain_min, fit_lo - 0.5 * extrap_span)
+            x_line_hi = min(res.x_domain_max + extrap_span, fit_hi + extrap_span)
+
+            xg_line = np.linspace(x_line_lo, x_line_hi, 250)
+            y_hat, y_lo, y_hi = fit.confidence_band(xg_line)
+            xg_true = np.linspace(res.x_domain_min, max(res.x_domain_max, x_line_hi), 300)
+            y_true = np.asarray(res.true_curve(xg_true), dtype=float)
+
+            ax.axvspan(fit_lo, fit_hi, color=PALETTE["navy"], alpha=0.06, zorder=0)
+            if x_line_hi > fit_hi + 1e-6:
+                ax.axvspan(fit_hi, x_line_hi, color=PALETTE["gold"], alpha=0.11, label="Extrapolation Region", zorder=0)
+
+            ax.fill_between(xg_line, y_lo, y_hi, color=PALETTE["uncertainty"], alpha=0.38, label="95% CI Band", zorder=2)
+            ax.plot(xg_line, y_hat, color=PALETTE["crimson"], lw=2.5, label=f"OLS Fit (m = {fit.slope:.2f})", zorder=3)
+            ax.plot(
+                xg_true,
+                y_true,
+                color=PALETTE["true_curve"],
+                ls="--",
+                lw=2.2,
+                label=f"True J-Curve (k = {res.exp_amplitude:.2f})",
+                zorder=4,
+            )
+            if len(exc_x) > 0:
+                ax.scatter(
+                    exc_x, exc_y, facecolors="#FFFFFF", edgecolors=PALETTE["slate"], s=52, lw=1.6, zorder=5, label="Excluded Points"
+                )
+            ax.scatter(
+                inc_x, inc_y, color=PALETTE["navy"], edgecolor="#FFFFFF", s=65, lw=1.1, zorder=6, label=f"Included (N = {fit.n})"
+            )
+            ax.set_title(
+                f"{panel_title}\nWindow [{fit_lo:.0f}, {fit_hi:.0f}] | s_e = {fit.s_e:.2f} vs. σ = {res.sigma_true:.2f}",
+                pad=10,
+            )
+            ax.set_xlabel("x (Intensity / Stage Index)")
+            if idx == 0:
+                ax.set_ylabel("y (LT2-like Response)")
+            ax.legend(loc="upper left", fontsize=8.8)
+            _despine(ax)
+
+        fig.suptitle(
+            "Bridge to LT2: Straight Lines on a Steep Exponential Curve Create Window Bias & Extrapolation Flare",
+            fontsize=13.5,
             fontweight="bold",
             y=1.02,
         )

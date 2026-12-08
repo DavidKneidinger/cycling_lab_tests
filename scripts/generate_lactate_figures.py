@@ -1,4 +1,4 @@
-"""Generate publication-grade Module 1 (Lactate) slide figures into figures/lactate/."""
+"""Generate publication-grade Module 1 (Lactate Part A & Part B) slide figures into figures/lactate/."""
 
 from __future__ import annotations
 
@@ -17,24 +17,30 @@ from core.fitting import (
     find_best_split,
     fit_piecewise_linear,
     run_lt2_monte_carlo,
-    sweep_all_splits,
 )
 from core.generator import (
     ATHLETE_PRESETS,
-    NOISE_PRESETS,
-    PROTOCOL_PRESETS,
+    NoiseModel,
     StepProtocol,
     simulate_step_test,
 )
+from core.lactate_physiology import (
+    PhysiologyParams,
+    run_combined_test_mc,
+    simulate_physiological_step_test,
+    simulate_zone_step_responses,
+    sweep_step_durations,
+)
 from core.lt1 import detect_all_lt1, run_lt1_monte_carlo
 from core.plotting import (
+    plot_combined_test_mc_mpl,
     plot_interval_comparison_mpl,
     plot_lt1_combined_mpl,
     plot_lt2_monte_carlo_mpl,
-    plot_piecewise_fit_mpl,
-    plot_protocol_comparison_mpl,
-    plot_split_sensitivity_mpl,
-    plot_step_test_mpl,
+    plot_piecewise_time_mpl,
+    plot_step_duration_shift_mpl,
+    plot_step_test_time_mpl,
+    plot_zone_kinetics_mpl,
     save_figure,
 )
 
@@ -43,44 +49,42 @@ def generate_lactate_figures(output_dir: Path | None = None, seed: int = 42) -> 
     out_dir = output_dir if output_dir is not None else ROOT / "figures" / "lactate"
     generated: list[Path] = []
 
-    athlete = ATHLETE_PRESETS["Trained Amateur"]
-    protocol = PROTOCOL_PRESETS["Trained Amateur"]
-    noise = NOISE_PRESETS["Standard Field / Handheld Analyzer"]
+    athlete = ATHLETE_PRESETS["Competitive Cyclist (MLSS ~320 W)"]
+    protocol = StepProtocol.from_power_range(110.0, 440.0, 30.0, 180.0)
+    noise = NoiseModel.from_device_spec(
+        lac_abs_sd=0.15, lac_rel_cv=0.035, ergometer_error_pct=2.0, time_sd_s=5.0
+    )
 
     data = simulate_step_test(athlete, protocol, noise, seed=seed)
-    ghosts = [simulate_step_test(athlete, protocol, noise, seed=seed + 1000 + i) for i in range(6)]
+    ghosts = [simulate_step_test(athlete, protocol, noise, seed=seed + 1000 + i) for i in range(5)]
 
-    # Fig 1: Stage 1 — Smooth reality vs noisy step test
-    fig1 = plot_step_test_mpl(data, athlete, protocol, show_true_curve=True, show_error_bars=True, ghost_runs=ghosts)
-    generated.extend(save_figure(fig1, out_dir, "fig1_step_test_reality", formats=("pdf", "png"), dpi=300).values())
-    plt.close(fig1)
+    # --- PART A FIGURES (Time + Synced Power Staircase) ---
 
-    # Fig 2: Stage 2 — LT1 fragility & Monte Carlo instability
-    lt1_ests = detect_all_lt1(data.power_obs, data.lac_obs)
-    lt1_mc = run_lt1_monte_carlo(athlete, protocol, noise, n_sim=500, seed=seed)
-    fig2 = plot_lt1_combined_mpl(data, athlete, protocol, lt1_ests, lt1_mc)
-    generated.extend(save_figure(fig2, out_dir, "fig2_lt1_instability", formats=("pdf", "png"), dpi=300).values())
-    plt.close(fig2)
+    # Fig A1/A2: Time + Power step test with device/sampling uncertainty & repeats
+    fig_a1 = plot_step_test_time_mpl(
+        data, athlete, protocol, show_true_curve=True, show_error_bars=True, ghost_runs=ghosts
+    )
+    generated.extend(save_figure(fig_a1, out_dir, "fig_a1_step_test_time_device", formats=("pdf", "png"), dpi=300).values())
+    plt.close(fig_a1)
 
-    # Fig 3: Stage 3 — Piecewise linear LT2 with full-covariance 95% CI
+    # Fig A3: LT1 fragility & noise floor Monte Carlo
+    lt1_methods = ("baseline_plus_0.5", "min_plus_0.5", "fixed_2.0")
+    lt1_ests = detect_all_lt1(data.power_obs, data.lac_obs, methods=lt1_methods)
+    lt1_mc = run_lt1_monte_carlo(athlete, protocol, noise, methods=lt1_methods, n_sim=500, seed=seed)
+    fig_a3 = plot_lt1_combined_mpl(data, athlete, protocol, lt1_ests, lt1_mc)
+    generated.extend(save_figure(fig_a3, out_dir, "fig_a3_lt1_noise_floor", formats=("pdf", "png"), dpi=300).values())
+    plt.close(fig_a3)
+
+    # Fig A4: Piecewise linear LT2 on Time + Power axis with full-covariance 95% CI
     best_fit = find_best_split(
         data.power_obs, data.lac_obs, data.power_sd, data.lac_sd,
         method="odr", cov_mode="lack_of_fit", interval_mode="95ci",
     )
-    fig3 = plot_piecewise_fit_mpl(data, best_fit, athlete=athlete, show_true_curve=True)
-    generated.extend(save_figure(fig3, out_dir, "fig3_lt2_piecewise_ci", formats=("pdf", "png"), dpi=300).values())
-    plt.close(fig3)
+    fig_a4 = plot_piecewise_time_mpl(data, best_fit, protocol, athlete=athlete, show_true_curve=True)
+    generated.extend(save_figure(fig_a4, out_dir, "fig_a4_piecewise_time_ci", formats=("pdf", "png"), dpi=300).values())
+    plt.close(fig_a4)
 
-    # Fig 4: Stage 4 — Split / cut-point sensitivity
-    all_splits = sweep_all_splits(
-        data.power_obs, data.lac_obs, data.power_sd, data.lac_sd,
-        method="odr", cov_mode="lack_of_fit", interval_mode="95ci",
-    )
-    fig4 = plot_split_sensitivity_mpl(all_splits, best_fit.split_idx, data.power_obs)
-    generated.extend(save_figure(fig4, out_dir, "fig4_split_sensitivity", formats=("pdf", "png"), dpi=300).values())
-    plt.close(fig4)
-
-    # Fig 5: Stage 5 — Monte Carlo reality check (Fixed split vs Auto-Cut)
+    # Fig A5a: Pure statistical & device LT2 Monte Carlo (Fixed vs Auto-Cut)
     mc_fixed = run_lt2_monte_carlo(
         athlete, protocol, noise, n_sim=400, seed=seed,
         split_mode="fixed", split_idx=best_fit.split_idx,
@@ -91,11 +95,11 @@ def generate_lactate_figures(output_dir: Path | None = None, seed: int = 42) -> 
         split_mode="auto", split_idx=None,
         method="odr", cov_mode="lack_of_fit", interval_mode="95ci",
     )
-    fig5 = plot_lt2_monte_carlo_mpl(mc_fixed, mc_auto=mc_auto, single_fit=best_fit)
-    generated.extend(save_figure(fig5, out_dir, "fig5_lt2_monte_carlo", formats=("pdf", "png"), dpi=300).values())
-    plt.close(fig5)
+    fig_a5 = plot_lt2_monte_carlo_mpl(mc_fixed, mc_auto=mc_auto, single_fit=best_fit)
+    generated.extend(save_figure(fig_a5, out_dir, "fig_a5_pure_stat_lt2_mc", formats=("pdf", "png"), dpi=300).values())
+    plt.close(fig_a5)
 
-    # Fig 6: Statistical assumption comparison (1sigma vs 95% meas vs 95% lack-of-fit)
+    # Fig A5b: Statistical assumption comparison (1sigma vs 95% meas vs 95% lack-of-fit)
     f_1s = fit_piecewise_linear(
         data.power_obs, data.lac_obs, data.power_sd, data.lac_sd,
         split_idx=best_fit.split_idx, method="odr", cov_mode="measurement", interval_mode="1sigma",
@@ -104,35 +108,33 @@ def generate_lactate_figures(output_dir: Path | None = None, seed: int = 42) -> 
         data.power_obs, data.lac_obs, data.power_sd, data.lac_sd,
         split_idx=best_fit.split_idx, method="odr", cov_mode="measurement", interval_mode="95ci",
     )
-    fig6 = plot_interval_comparison_mpl(data, f_1s, f_95m, best_fit, athlete=athlete)
-    generated.extend(save_figure(fig6, out_dir, "fig6_assumption_comparison", formats=("pdf", "png"), dpi=300).values())
-    plt.close(fig6)
+    fig_a5b = plot_interval_comparison_mpl(data, f_1s, f_95m, best_fit, athlete=athlete)
+    generated.extend(save_figure(fig_a5b, out_dir, "fig_a5_assumption_comparison", formats=("pdf", "png"), dpi=300).values())
+    plt.close(fig_a5b)
 
-    # Fig 7: Protocol comparison (1-min / 20 W vs 3-min / 30 W)
-    proto_20w = StepProtocol(start_power=100.0, step_size=20.0, n_steps=14, step_duration_min=1.0)
-    proto_30w = StepProtocol(start_power=100.0, step_size=30.0, n_steps=10, step_duration_min=3.0)
-    data_20w = simulate_step_test(athlete, proto_20w, noise, seed=seed)
-    fit_20w = find_best_split(
-        data_20w.power_obs, data_20w.lac_obs, data_20w.power_sd, data_20w.lac_sd,
-        method="odr", cov_mode="lack_of_fit", interval_mode="95ci",
-    )
-    mc_20w = run_lt2_monte_carlo(
-        athlete, proto_20w, noise, n_sim=300, seed=seed,
-        split_mode="auto", method="odr", cov_mode="lack_of_fit", interval_mode="95ci",
-    )
-    mc_30w = run_lt2_monte_carlo(
-        athlete, proto_30w, noise, n_sim=300, seed=seed,
-        split_mode="auto", method="odr", cov_mode="lack_of_fit", interval_mode="95ci",
-    )
-    fig7 = plot_protocol_comparison_mpl(
-        data_20w, fit_20w, mc_20w, "1-min / 20 W",
-        data, best_fit, mc_30w, "3-min / 30 W",
-        athlete=athlete,
-    )
-    generated.extend(
-        save_figure(fig7, out_dir, "fig7_protocol_comparison_20w_vs_30w", formats=("pdf", "png"), dpi=300).values()
-    )
-    plt.close(fig7)
+    # --- PART B FIGURES (Physiological Domain Kinetics, Duration Shift & Combined MC) ---
+
+    phys = PhysiologyParams()
+
+    # Fig B1: 3-panel Zone 1 (<LT1), Zone 2 (Heavy), Zone 3 (>MLSS) within-step traces
+    zone_traces = simulate_zone_step_responses(phys, duration_s=600.0)
+    fig_b1 = plot_zone_kinetics_mpl(zone_traces, step_duration_s=180.0, time_sd_s=10.0, show_muscle=True)
+    generated.extend(save_figure(fig_b1, out_dir, "fig_b1_zone_kinetics", formats=("pdf", "png"), dpi=300).values())
+    plt.close(fig_b1)
+
+    # Fig B2: Step-duration shift (1–8 min) vs. true MLSS & LT1
+    sim_3m = simulate_physiological_step_test(protocol, phys, noise=noise, apply_device_noise=False)
+    sweep = sweep_step_durations(protocol, phys, noise=noise, timing_offset_s=15.0)
+    fig_b2 = plot_step_duration_shift_mpl(sim_3m, sweep)
+    generated.extend(save_figure(fig_b2, out_dir, "fig_b2_step_duration_shift", formats=("pdf", "png"), dpi=300).values())
+    plt.close(fig_b2)
+
+    # Fig B3: Side-by-side Monte Carlo (Part A Only vs. Part A + Part B) on 1-min and 3-min steps
+    proto_1m = StepProtocol.from_power_range(110.0, 440.0, 30.0, 60.0)
+    comb_mc = run_combined_test_mc(proto_1m, phys, noise, n_sim=400, split_mode="auto", seed=seed)
+    fig_b3 = plot_combined_test_mc_mpl(comb_mc)
+    generated.extend(save_figure(fig_b3, out_dir, "fig_b3_combined_test_mc", formats=("pdf", "png"), dpi=300).values())
+    plt.close(fig_b3)
 
     return generated
 
